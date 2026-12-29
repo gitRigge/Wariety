@@ -30,6 +30,7 @@ import requests
 import win32com.client
 import wx
 import wx.adv
+from PIL import Image, ImageDraw
 from pubsub import pub
 
 import lib.wariety_app_updater
@@ -94,11 +95,24 @@ def get_settingsDlg_args():
     return args
 
 
+def paused_icon(path):
+    """Overlay a pause badge on the 32px tray logo without adding an animation frame."""
+    with Image.open(path) as logo:
+        image = logo.convert('RGBA')
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((12, 12, 31, 31), fill='#172132', outline='white')
+    draw.rectangle((16, 17, 19, 26), fill='white')
+    draw.rectangle((24, 17, 27, 26), fill='white')
+    icon = wx.Icon()
+    icon.CopyFromBitmap(wx.Bitmap.FromBufferRGBA(image.width, image.height, image.tobytes()))
+    return icon
+
+
 class WarietyMain(wx.adv.TaskBarIcon):
 
     def __init__(self, icons):
         super(WarietyMain, self).__init__()
-        self.set_icon()
+        self.icons = sorted(icons)
         self.dbl_clk_delay = 200
 
         # Event bindings
@@ -134,6 +148,7 @@ class WarietyMain(wx.adv.TaskBarIcon):
                 self.my_config.wallpaper_change_interval, self.my_config.to_dict())
         else:
             self.my_updater = lib.wariety_updater.WarietyUpdaterThread(0, self.my_config.to_dict())
+        self.set_icon()
 
         # Instantiate the wallpaper downloader
         if self.my_config.download_wallpaper:
@@ -225,9 +240,15 @@ class WarietyMain(wx.adv.TaskBarIcon):
         create_menu_item(menu, _('Quit'), self.on_exit)
         return menu
 
-    def set_icon(self):
-        icon = wx.Icon(icons[0])
-        self.SetIcon(icon, APP_NAME)
+    def set_icon(self, frame=None):
+        running = self.my_updater.keep_running
+        # Ignore queued animation frames after Keep Current or Quit.
+        if frame is not None and not running:
+            return
+        if self.my_config.wallpaper_change and not running:
+            self.SetIcon(paused_icon(self.icons[0]), APP_NAME + ' - ' + _('Keep Current'))
+        else:
+            self.SetIcon(wx.Icon(frame or self.icons[0]), APP_NAME)
 
     def on_left_down(self, event):
         self.start_timer()
@@ -274,6 +295,7 @@ class WarietyMain(wx.adv.TaskBarIcon):
                     self.my_config.wallpaper_change_interval, self.my_config.to_dict())
             else:
                 self.my_updater = lib.wariety_updater.WarietyUpdaterThread(0, self.my_config.to_dict())
+        self.set_icon()
         event.Skip()
 
     def on_show_source(self, event):
@@ -377,13 +399,8 @@ class WarietyMain(wx.adv.TaskBarIcon):
 
     def animate_icon(self, event):
         logger.debug('animate_icon(event)')
-        myIcons = icons.copy()
-        myIcons_copy = myIcons.copy()
-        myIcons_copy.reverse()
-        myIcons.extend(myIcons_copy+myIcons)
-        for i in myIcons_copy:
-            icon = wx.Icon(i)
-            self.SetIcon(icon, APP_NAME)
+        for frame in reversed(self.icons):
+            wx.CallAfter(self.set_icon, frame)
             time.sleep(0.1)
 
     def show_app_update(self, event):
@@ -436,6 +453,7 @@ class WarietyMain(wx.adv.TaskBarIcon):
             self.my_updater = lib.wariety_updater.WarietyUpdaterThread(self.my_config.wallpaper_change_interval, msg)
         else:
             self.my_updater = lib.wariety_updater.WarietyUpdaterThread(0, msg)
+        self.set_icon()
 
     def update_manual_fetcher(self, msg):
         logger.debug('update_manual_fetcher(msg)')
